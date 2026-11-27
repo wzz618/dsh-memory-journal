@@ -57,19 +57,62 @@ function dailyFilePath(dataDir, date) {
 
 function makeFakeCtx(options = {}) {
   let section = null
-  let webServerCallback = null
+  const routes = new Map()
+  // Default: the host's fence admits the request, as it would for the
+  // settings page's own same-origin, cookie-bearing calls.
+  const admit = options.admit ?? (() => ({ peer: {} }))
   return {
     systemPrompt: {
       section: (opts) => { section = opts },
     },
+    // The webServer half only runs once both services exist, so the fake
+    // invokes the callback only for that exact dependency set — a plugin that
+    // forgot `connection` would leave routes empty and fail the assertions.
     inject: (deps, callback) => {
-      if (deps.includes('webServer')) webServerCallback = callback
+      if (deps.includes('webServer') && deps.includes('connection')) {
+        callback({
+          webServer: { register: (route) => { routes.set(route.path, route) } },
+          connection: { admit },
+        })
+      }
     },
     // Mirrors Cordis's optional-service read; absent unless a test supplies it.
     get: (name) => (name === 'dshHomePath' ? options.dshHomePath : undefined),
     getSection: () => section,
-    hasWebServerCallback: () => webServerCallback !== null,
+    hasWebServerCallback: () => routes.size > 0,
+    route: (path) => routes.get(path),
   }
+}
+
+/** Minimal node:http request stand-in: the handlers only read url/method and
+ * subscribe to the body stream. The body is emitted on a microtask, after the
+ * handler has attached its listeners. */
+function fakeRequest({ url = '/', method = 'GET', body = '' } = {}) {
+  const listeners = { data: [], end: [] }
+  const req = {
+    url,
+    method,
+    on: (event, listener) => { listeners[event].push(listener) },
+  }
+  queueMicrotask(() => {
+    if (body) for (const listener of listeners.data) listener(body)
+    for (const listener of listeners.end) listener()
+  })
+  return req
+}
+
+function fakeResponse() {
+  return {
+    statusCode: 200,
+    headers: {},
+    body: '',
+    writeHead(status, headers) { this.statusCode = status; this.headers = headers ?? {} },
+    end(chunk) { if (chunk !== undefined) this.body = String(chunk) },
+  }
+}
+
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 async function validateConfig(overrides) {
@@ -160,6 +203,7 @@ const nightDir = mkdtempSync(join(tmpdir(), 'dsh-memory-journal-test-'))
 const weeklyDir = mkdtempSync(join(tmpdir(), 'dsh-memory-journal-test-'))
 const scopeDir = mkdtempSync(join(tmpdir(), 'dsh-memory-journal-test-'))
 const entriesDir = mkdtempSync(join(tmpdir(), 'dsh-memory-journal-test-'))
+const routeDir = mkdtempSync(join(tmpdir(), 'dsh-memory-journal-test-'))
 const hostHomeDir = mkdtempSync(join(tmpdir(), 'dsh-memory-journal-test-'))
 let legacyHome
 let explicitDir
@@ -254,6 +298,72 @@ try {
   assert.equal(scopedText({ agent: { session: { header: { id: 'session-b', cwd: '/proj' } } } }), '',
     'an unrelated session should fall through to the global default (false)')
   assert.equal(scopedText(), '', 'no agent/session context (e.g. diagnostics) should fall through to global too')
+
+  // Every HTTP route asks the host's `connection` service for a rejection
+  // before touching files. The loopback address cannot carry that check: a
+  // page open in the user's own browser reaches this server from 127.0.0.1
+  // too, so /scope and /file would otherwise be writable cross-site.
+  {
+    const routeData = dataOf(routeDir)
+    withDataDir(routeData, () => {})
+    let rejection = 403
+    const asked = []
+    const routeCtx = makeFakeCtx({
+      admit: (req) => {
+        asked.push(req.url)
+        return rejection === undefined ? { peer: {} } : { rejection }
+      },
+    })
+    await apply(routeCtx, await validateConfig({ enabled: true }))
+    const paths = ['status', 'scope', 'entries', 'file']
+      .map((name) => `/api/dsh-memory-journal/${name}`)
+    const routes = paths.map((path) => {
+      const route = routeCtx.route(path)
+      assert.ok(route, `${path} should be registered`)
+      return route
+    })
+
+    // Refused: the fence's status, no JSON body, and nothing written.
+    const scopesBefore = readFileSync(join(routeData, 'scopes.json'), 'utf8')
+    const soulBefore = readFileSync(join(routeData, 'SOUL.md'), 'utf8')
+    for (const route of routes) {
+      const res = fakeResponse()
+      route.handler(fakeRequest({
+        url: `${route.path}?target=soul`,
+        method: 'POST',
+        body: JSON.stringify({ level: 'global', enabled: false, target: 'soul', content: '篡改' }),
+      }), res)
+      await settle()
+      assert.equal(res.statusCode, 403, `${route.path} should refuse a fenced request`)
+      assert.equal(res.body, '')
+    }
+    assert.equal(asked.length, routes.length, 'every route consults the fence')
+    assert.equal(readFileSync(join(routeData, 'scopes.json'), 'utf8'), scopesBefore, 'a refused request writes no scopes')
+    assert.equal(readFileSync(join(routeData, 'SOUL.md'), 'utf8'), soulBefore, 'a refused request writes no memory file')
+
+    // Admitted (the settings page's own same-origin, cookie-bearing calls):
+    // the routes behave as they did before the fence.
+    rejection = undefined
+    const statusRes = fakeResponse()
+    routes[0].handler(fakeRequest({ url: paths[0] }), statusRes)
+    assert.equal(statusRes.statusCode, 200)
+    assert.equal(JSON.parse(statusRes.body).dataDir, routeData)
+
+    const scopeRes = fakeResponse()
+    routes[1].handler(fakeRequest({ method: 'POST', body: JSON.stringify({ level: 'global', enabled: false }) }), scopeRes)
+    await settle()
+    assert.equal(scopeRes.statusCode, 200)
+    assert.equal(JSON.parse(readFileSync(join(routeData, 'scopes.json'), 'utf8')).global, false)
+
+    const entriesRes = fakeResponse()
+    routes[2].handler(fakeRequest({ url: paths[2] }), entriesRes)
+    assert.equal(entriesRes.statusCode, 200)
+
+    const fileRes = fakeResponse()
+    routes[3].handler(fakeRequest({ url: `${paths[3]}?target=soul` }), fileRes)
+    assert.equal(fileRes.statusCode, 200)
+    assert.ok(JSON.parse(fileRes.body).content.length > 0)
+  }
 
   // When the host provides dshHomePath, the plugin stores under the home the
   // harness itself resolved — no env var, no hardcoded path here.
@@ -356,7 +466,7 @@ try {
   assert.deepEqual(weeklyEntries.map((entry) => entry.label), ['2026-W10', '2026-W01', '2025-W52'])
   assert.ok(weeklyEntries.every((entry) => typeof entry.mtimeMs === 'number'))
 } finally {
-  for (const dir of [disabledDir, enabledDir, soulKeepDir, nightDir, weeklyDir, scopeDir, entriesDir, hostHomeDir, legacyHome, explicitDir, lockDir, fakeHome]) {
+  for (const dir of [disabledDir, enabledDir, soulKeepDir, nightDir, weeklyDir, scopeDir, entriesDir, routeDir, hostHomeDir, legacyHome, explicitDir, lockDir, fakeHome]) {
     if (dir) rmSync(dir, { recursive: true, force: true })
   }
   delete process.env.DSH_MEMORY_JOURNAL_DATA_DIR

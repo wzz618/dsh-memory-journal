@@ -4,7 +4,11 @@
 
 A thin Cordis plugin for DeepSeek Harness. Injects long-term memory
 (`SOUL.md`, `USER.md`, `MEMORY.md`, today's diary) into every system prompt,
-and exposes a loopback-only HTTP API to view/edit those files. Explicit
+and exposes an HTTP API to view/edit those files. Every route goes through
+the host `connection` service's admission check — the same-origin
+Host/Origin fence plus the browser login token — so cross-site calls and
+DNS rebinding are refused; the loopback address alone cannot do that, since
+a page in the user's own browser also calls from `127.0.0.1`. Explicit
 recall/write/journal tools live in the companion [py-mcp](../py-mcp) MCP
 server, not here.
 
@@ -57,7 +61,8 @@ injection is governed by `scopes.json` itself (see below), editable in
   (or `null` for one that didn't exist yet) — a save is rejected with `409`
   if the file changed on disk since, instead of silently overwriting a
   concurrent write (e.g. from the MCP server).
-- `POST /api/dsh-memory-journal/scope` (loopback only, same as above).
+- `POST /api/dsh-memory-journal/scope` (same `connection` admission check as
+  every route above; an unauthenticated or cross-site caller gets `401`/`403`).
 
 See the [repo README](../README.md) for the full picture, including the
 companion MCP server and known limitations.

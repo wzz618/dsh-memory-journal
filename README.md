@@ -23,8 +23,10 @@ through the language-agnostic MCP protocol instead. So:
 
 - **[js-shell/](js-shell)** — a thin Cordis plugin. Seeds and injects
   `SOUL.md`/`USER.md`/`MEMORY.md`/today's diary into every system prompt,
-  exposes a loopback-only HTTP API to view/edit them, and adds a "Memory"
-  settings-page section plus a composer-dock status chip to the Web client.
+  exposes an HTTP API to view/edit them (every route passes the host
+  `connection` service's same-origin/login-token admission check), and adds
+  a "Memory" settings-page section plus a composer-dock status chip to the
+  Web client.
 - **[py-mcp/](py-mcp)** — a standalone Python MCP server exposing
   `memory_search`/`memory_get`/`memory_write`/`memory_weeks_missing_journal`,
   wired in through DSH's generic `@deepseek-ai/dsh-mcp-client` bridge. No

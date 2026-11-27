@@ -4,8 +4,11 @@
 
 给 DeepSeek Harness 用的轻量 Cordis 插件。把长期记忆（`SOUL.md`、
 `USER.md`、`MEMORY.md`、今天的日记）自动注入每次对话的 system prompt，
-并提供 loopback-only 的 HTTP API 查看/编辑这些文件。显式的记忆检索/
-写入/日记工具由配套的 [py-mcp](../py-mcp) MCP server 提供，不在这里。
+并提供 HTTP API 查看/编辑这些文件。每个路由都先经过宿主 `connection`
+服务的准入校验——同源 Host/Origin 栅栏 + 浏览器登录 token——跨站调用和
+DNS rebinding 都会被拒；只查回环地址挡不住这些，因为用户浏览器里打开的
+任意页面也是从 `127.0.0.1` 发起请求的。显式的记忆检索/写入/日记工具由
+配套的 [py-mcp](../py-mcp) MCP server 提供，不在这里。
 
 不是 DeepSeek 官方插件。
 
@@ -50,7 +53,8 @@ dsh web --patch "$PWD/examples/dsh-memory-journal.cordis.yml"
   的那个 mtime（文件还不存在就传 `null`）——如果文件在此期间被改动过
   （比如被 MCP server 写入），保存会返回 `409` 并拒绝，而不是悄悄覆盖掉
   并发的改动。
-- `POST /api/dsh-memory-journal/scope`（同上，仅限本机）。
+- `POST /api/dsh-memory-journal/scope`（和上面每个路由一样先过 `connection`
+  准入校验；未登录或跨站调用返回 `401`/`403`）。
 
 完整图景（包括配套的 MCP server 和已知限制）见[仓库 README](../README.md)。
 

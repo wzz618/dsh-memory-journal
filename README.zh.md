@@ -16,9 +16,9 @@ Cordis 的 in-process 里（`ctx.systemPrompt`、`ctx.webServer`），而"模型
 主动调用的检索/写入工具"可以通过语言无关的 MCP 协议接入。所以：
 
 - **[js-shell/](js-shell)**：极薄的 Cordis 插件。生成并注入
-  `SOUL.md`/`USER.md`/`MEMORY.md`/今天的日记，提供 loopback-only 的 HTTP
-  API 查看/编辑，并在 Web 客户端里加了一个"记忆"设置页和一个 composer
-  dock 状态条。
+  `SOUL.md`/`USER.md`/`MEMORY.md`/今天的日记，提供 HTTP API 查看/编辑
+  （每个路由都先过宿主 `connection` 服务的同源/登录 token 准入校验），
+  并在 Web 客户端里加了一个"记忆"设置页和一个 composer dock 状态条。
 - **[py-mcp/](py-mcp)**：独立的 Python MCP server，暴露
   `memory_search`/`memory_get`/`memory_write`/`memory_weeks_missing_journal`，
   通过 DSH 通用的 `@deepseek-ai/dsh-mcp-client` 桥接接入，不含任何

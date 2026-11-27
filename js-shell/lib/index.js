@@ -1,7 +1,11 @@
 /**
  * dsh-memory-journal (js-shell): forces SOUL.md/USER.md/MEMORY.md and
- * today's diary into every system prompt assembly, and exposes a
- * loopback-only HTTP API for reading/editing the Markdown memory files.
+ * today's diary into every system prompt assembly, and exposes an HTTP API
+ * for reading/editing the Markdown memory files. Every route asks the host's
+ * `connection` service to admit it first: that service's Host/Origin fence
+ * and browser login token are what stop DNS rebinding and cross-site calls —
+ * the loopback address alone cannot, because a page open in the user's own
+ * browser also reaches this server from 127.0.0.1.
  * Explicit recall/write/journal tools live in the companion py-mcp MCP
  * server, not here — this half only does what requires running inside the
  * Cordis process (systemPrompt injection, webServer).
@@ -524,11 +528,6 @@ export function truncateKeepingTail(text, budget) {
   return `${TRUNCATION_TAIL_MARKER}${text.slice(text.length - keep)}`
 }
 
-function isLoopbackRequest(req) {
-  const addr = req.socket?.remoteAddress ?? ''
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
-}
-
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(body))
@@ -604,12 +603,27 @@ export async function apply(ctx, config) {
     interpolate: false,
   })
 
-  ctx.inject(['webServer'], (scope) => {
+  ctx.inject(['webServer', 'connection'], (scope) => {
+    /** Answers a request the host's trust fence refuses; true when it did.
+     * The fence covers the Host/Origin pair (DNS rebinding, cross-site) and
+     * requires the browser's login token, which the loopback address alone
+     * does not: any page open in the user's browser calls from 127.0.0.1.
+     * `admit` is the connection service's admission entry point across every
+     * DSH version this plugin supports; `requestRejection` is not present in
+     * all of them, so do not switch to it. */
+    const rejected = (req, res) => {
+      const admission = scope.connection.admit(req)
+      if (!('rejection' in admission)) return false
+      res.statusCode = admission.rejection
+      res.end()
+      return true
+    }
+
     scope.webServer.register({
       kind: 'exact',
       path: '/api/dsh-memory-journal/status',
       handler: (req, res) => {
-        if (!isLoopbackRequest(req)) return sendJson(res, 403, { error: 'forbidden' })
+        if (rejected(req, res)) return
         const url = new URL(req.url, 'http://localhost')
         const sessionId = url.searchParams.get('sessionId') || undefined
         const cwd = url.searchParams.get('cwd') || undefined
@@ -627,7 +641,7 @@ export async function apply(ctx, config) {
       kind: 'exact',
       path: '/api/dsh-memory-journal/scope',
       handler: (req, res) => {
-        if (!isLoopbackRequest(req)) return sendJson(res, 403, { error: 'forbidden' })
+        if (rejected(req, res)) return
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
 
         let body = ''
@@ -664,7 +678,7 @@ export async function apply(ctx, config) {
       kind: 'exact',
       path: '/api/dsh-memory-journal/entries',
       handler: (req, res) => {
-        if (!isLoopbackRequest(req)) return sendJson(res, 403, { error: 'forbidden' })
+        if (rejected(req, res)) return
         sendJson(res, 200, { daily: listDailyEntries(dataDir), weekly: listWeeklyEntries(dataDir) })
       },
     })
@@ -681,7 +695,7 @@ export async function apply(ctx, config) {
       kind: 'exact',
       path: '/api/dsh-memory-journal/file',
       handler: (req, res) => {
-        if (!isLoopbackRequest(req)) return sendJson(res, 403, { error: 'forbidden' })
+        if (rejected(req, res)) return
 
         if (req.method === 'GET') {
           const url = new URL(req.url, 'http://localhost')
