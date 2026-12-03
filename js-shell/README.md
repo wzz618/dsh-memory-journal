@@ -46,7 +46,10 @@ injection is governed by `scopes.json` itself (see below), editable in
   this week's journal when missing — there is no real scheduler, this only
   fires on the next turn someone talks to it.
 - Shows a 📓 status chip under the composer (`conversation.composer.dock`)
-  with on/off toggles for global/workspace/session.
+  with on/off toggles for global/workspace/session. On a narrow dock the
+  chip stays on one line and ellipsizes like the host's own statistics
+  pills; the tooltip and the popover keep the full level and state
+  readable.
 - Adds a "Memory" page to the Web client's Settings dialog
   (`settings.section`) for browsing every diary/weekly entry that exists
   (newest month/year expanded, a missing current day/week shown as a

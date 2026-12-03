@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
 
 		const react = require('react')
 		const jsxRuntime = require('react/jsx-runtime')
-		const { MarkdownText } = require('@deepseek-ai/dsh-client-ui-primitives')
+		const { MarkdownText, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives')
 		const h = jsxRuntime.jsx
 
 		// Same keys and --dsw-alias-* design tokens as dsh-persona-dafeiyu's
@@ -42,7 +42,19 @@ window.__ModuleLoader__.load({
 				fontSize: '11px',
 				color: 'var(--dsw-alias-label-tertiary)',
 			},
-			wrapper: { position: 'relative', display: 'inline-flex', alignItems: 'center' },
+			// `minWidth: 0` lets the chip join the host dock's flex shrinking
+			// instead of forcing the row past its max width; the label then
+			// ellipsizes like the host's own statistics pills.
+			wrapper: { position: 'relative', display: 'inline-flex', alignItems: 'center', minWidth: 0, maxWidth: '100%' },
+			triggerLayout: {
+				display: 'inline-flex',
+				alignItems: 'center',
+				minWidth: 0,
+				maxWidth: '100%',
+				overflow: 'hidden',
+			},
+			triggerText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+			triggerCaret: { flex: 'none', marginLeft: '2px' },
 			// On/off is conveyed by brightness alone, not by text: `bright` is the
 			// lit (on) look, `dim` is the same shape with lowered opacity and
 			// muted color (off). Both the trigger and every popover row use
@@ -490,16 +502,29 @@ window.__ModuleLoader__.load({
 					.then(() => setBusy(false))
 			}
 
-			const triggerLabel = `${t('icon')} ${t('label')} · ${levelLabel(t, resolved.level)} ${open ? '▴' : '▾'}`
+			const triggerLabel = `${t('icon')} ${t('label')} · ${levelLabel(t, resolved.level)}`
+			// The full reading stays reachable through the tooltip when a narrow
+			// dock cuts the label off, and through the popover otherwise.
+			const triggerTitle = `${t('label')} · ${levelLabel(t, resolved.level)}(${stateLabel(resolved.level)})`
 
-			const children = [h('button', {
-				type: 'button',
-				style: styleFor(resolved.level),
-				disabled: busy,
-				title: `${levelLabel(t, resolved.level)}(${stateLabel(resolved.level)})`,
-				'aria-expanded': open,
-				onClick: () => setOpen((wasOpen) => !wasOpen),
-				children: triggerLabel,
+			const children = [h(Tooltip, {
+				label: triggerTitle,
+				side: 'top',
+				portal: true,
+				delayMs: 200,
+				onlyWhenClipped: true,
+				disabled: open,
+				children: h('button', {
+					type: 'button',
+					style: { ...styleFor(resolved.level), ...styles.triggerLayout },
+					disabled: busy,
+					'aria-expanded': open,
+					onClick: () => setOpen((wasOpen) => !wasOpen),
+					children: [
+						h('span', { style: styles.triggerText, children: triggerLabel }, 'text'),
+						h('span', { style: styles.triggerCaret, 'aria-hidden': true, children: open ? '▴' : '▾' }, 'caret'),
+					],
+				}, 'button'),
 			}, 'trigger')]
 
 			if (open) {
