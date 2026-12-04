@@ -528,6 +528,19 @@ export function truncateKeepingTail(text, budget) {
   return `${TRUNCATION_TAIL_MARKER}${text.slice(text.length - keep)}`
 }
 
+/** Keeps a fixed head plus the most recent tail once over budget — used for
+ * MEMORY.md, whose stable sections (current state, conventions, entry points)
+ * sit at the top and whose newest entries are appended at the bottom. Keeping
+ * only the head meant every entry written after the budget filled never
+ * reached the model at all; this keeps both ends so recent memory stays
+ * visible while the cached prompt prefix (the head) stays stable. */
+export function truncateKeepingHeadAndTail(text, budget, headChars = 1600) {
+  if (text.length <= budget) return text
+  const headKeep = Math.max(Math.min(headChars, Math.floor(budget / 2)), 0)
+  const tailKeep = Math.max(budget - headKeep - TRUNCATION_HEAD_MARKER.length, 0)
+  return `${text.slice(0, headKeep)}${TRUNCATION_HEAD_MARKER}${text.slice(text.length - tailKeep)}`
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(body))
@@ -564,7 +577,11 @@ export async function apply(ctx, config) {
 
     for (const file of TRACKED_FILES) {
       const text = readFileSafe(join(dataDir, file))
-      if (text) parts.push(truncateKeepingHead(text, config.injectionBudgetChars))
+      if (!text) continue
+      // MEMORY.md 是追加式时间线：只保留开头会让新条目永远进不了上下文，所以头部固定、尾部保留最近条目。
+      parts.push(file === 'MEMORY.md'
+        ? truncateKeepingHeadAndTail(text, config.injectionBudgetChars)
+        : truncateKeepingHead(text, config.injectionBudgetChars))
     }
 
     const diaryText = readFileSafe(dailyPath(dataDir, now))
