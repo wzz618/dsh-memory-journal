@@ -9,6 +9,9 @@ build/
 # Personal Claude Code config: holds the local API key and personal data.
 .claude/
 
+# Local working plans; drafts/upgrade notes, never committed.
+docs/plan/
+
 # Never let a local test run against the real default data directory leak
 # into a commit — tests use tmp_path/mkdtemp and should never need this, but
 # this is a guard in case DSH_MEMORY_JOURNAL_DATA_DIR ever gets pointed here
