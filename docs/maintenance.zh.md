@@ -1,7 +1,6 @@
 # 记忆文件的自动维护
 
-> **状态：已实现（工作区），尚未发版。**
-> 当前源码已按本文运行；发版前请再跑一遍验证清单。
+> **状态：已实现，随 js-shell 0.2.0 发布。**
 > 目标宿主：DSH `0.3.0-rc.1+`。旧宿主缺少 `sessions` / `agents` 服务时，自动维护关闭，
 > 注入和手动工具照常工作。
 
@@ -228,8 +227,11 @@ maintenance-pending/          # 已关闭会话的快照
 - `user.lastConsolidatedWeek`
 - `weekly.lastCompletedWeek`
 - `monthly.lastCompletedMonth`
-- `usage.day` / `usage.tokens`
+- `stats.totalTokens`：累计自动维护消耗的 token（所有模型调用，包括最终没有改文件的调用）
+- `stats.updates.daily.<YYYY-MM-DD>` / `stats.updates.weekly.<YYYY-Www>` / `stats.updates.monthly.<YYYY-MM>`：按天/ISO 周/月累计的自动维护文件更新次数（一次成功任务记 1 次）
 - `lastRoute.provider` / `lastRoute.model`
+
+设置弹窗的"记忆"页面有单独的"维护统计"tab，展示今日/本周/本月更新次数和累计 token（自动按 k/m/b 进位）。
 
 ## 9. 配置默认值
 
@@ -257,6 +259,5 @@ maintenance-pending/          # 已关闭会话的快照
 
 ## 10. 当前状态
 
-- **已实现（工作区）**：system prompt 已不再提示日记/周记；发版前同步更新
-  `README.md` / `README.zh.md`。
+- **已实现（js-shell 0.2.0）**：system prompt 已不再提示日记/周记。
 - 实现计划与取舍细节见 `docs/plan/MEMORY-MAINTENANCE.md`（该目录不纳入版本管理）。

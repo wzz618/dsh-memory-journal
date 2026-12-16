@@ -1,8 +1,6 @@
 # Automatic memory-file maintenance
 
-> **Status: implemented in the working tree, not released yet.**
-> The source already follows this document; rerun the verification checklist before a
-> release.
+> **Status: implemented and released in js-shell 0.2.0.**
 > Target host: DSH `0.3.0-rc.1+`. On older hosts without `sessions` / `agents`,
 > automatic maintenance stays off; injection and manual tools keep working.
 
@@ -244,8 +242,11 @@ Key `maintenance-state.json` fields:
 - `user.lastConsolidatedWeek`
 - `weekly.lastCompletedWeek`
 - `monthly.lastCompletedMonth`
-- `usage.day` / `usage.tokens`
+- `stats.totalTokens`: cumulative tokens spent on automatic maintenance (all model calls, including ones that ended up changing no file)
+- `stats.updates.daily.<YYYY-MM-DD>` / `stats.updates.weekly.<YYYY-Www>` / `stats.updates.monthly.<YYYY-MM>`: automatic maintenance update counts by day/ISO week/month (one successful task = 1 update)
 - `lastRoute.provider` / `lastRoute.model`
+
+The "Memory" page in Settings has a separate "Maintenance stats" tab showing today/week/month update counts and total tokens (auto-scaled with k/m/b).
 
 ## 9. Configuration defaults
 
@@ -273,7 +274,7 @@ Key `maintenance-state.json` fields:
 
 ## 10. Current status
 
-- **Implemented in the working tree**: the system prompt no longer nudges about
-  diary/weekly entries; update `README.md` / `README.zh.md` before a release.
+- **Implemented (js-shell 0.2.0)**: the system prompt no longer nudges about
+  diary/weekly entries.
 - Implementation details and trade-offs live in `docs/plan/MEMORY-MAINTENANCE.md`
   (that directory is not tracked).

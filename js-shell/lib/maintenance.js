@@ -112,6 +112,7 @@ function defaultState() {
     weekly: {},
     monthly: {},
     usage: {},
+    stats: { totalTokens: 0, updates: { daily: {}, weekly: {}, monthly: {} } },
     lastRoute: undefined,
   }
 }
@@ -129,6 +130,16 @@ export function readMaintenanceState(dataDir) {
       weekly: isObject(parsed?.weekly) ? parsed.weekly : {},
       monthly: isObject(parsed?.monthly) ? parsed.monthly : {},
       usage: isObject(parsed?.usage) ? parsed.usage : {},
+      stats: isObject(parsed?.stats)
+        ? {
+            totalTokens: Number(parsed.stats.totalTokens) || 0,
+            updates: {
+              daily: isObject(parsed.stats.updates?.daily) ? parsed.stats.updates.daily : {},
+              weekly: isObject(parsed.stats.updates?.weekly) ? parsed.stats.updates.weekly : {},
+              monthly: isObject(parsed.stats.updates?.monthly) ? parsed.stats.updates.monthly : {},
+            },
+          }
+        : { totalTokens: 0, updates: { daily: {}, weekly: {}, monthly: {} } },
     }
   } catch {
     return defaultState()
@@ -147,6 +158,58 @@ function saveState(runtime) {
 
 function localDate(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+function currentIsoWeekKey(date) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  const dayNum = (d.getDay() + 6) % 7
+  d.setDate(d.getDate() - dayNum + 3)
+  const firstThursday = new Date(d.getFullYear(), 0, 4)
+  const firstDayNum = (firstThursday.getDay() + 6) % 7
+  firstThursday.setDate(firstThursday.getDate() - firstDayNum + 3)
+  const isoWeek = 1 + Math.round((d - firstThursday) / (7 * 24 * 3600 * 1000))
+  return `${d.getFullYear()}-W${String(isoWeek).padStart(2, '0')}`
+}
+
+function ensureStats(state) {
+  if (!isObject(state.stats)) state.stats = { totalTokens: 0, updates: { daily: {}, weekly: {}, monthly: {} } }
+  if (!isObject(state.stats.updates)) state.stats.updates = { daily: {}, weekly: {}, monthly: {} }
+  for (const period of ['daily', 'weekly', 'monthly']) {
+    if (!isObject(state.stats.updates[period])) state.stats.updates[period] = {}
+  }
+  if (!Number.isFinite(state.stats.totalTokens)) state.stats.totalTokens = 0
+  return state.stats
+}
+
+function recordUpdate(runtime, now = new Date()) {
+  const stats = ensureStats(runtime.state)
+  const key = {
+    daily: localDate(now),
+    weekly: currentIsoWeekKey(now),
+    monthly: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
+  }
+  for (const period of ['daily', 'weekly', 'monthly']) {
+    stats.updates[period][key[period]] = (stats.updates[period][key[period]] || 0) + 1
+  }
+}
+
+function addUsage(target, usage) {
+  if (!isObject(usage)) return
+  const input = Number(usage.inputTokens) || 0
+  const output = Number(usage.outputTokens) || 0
+  const total = Number(usage.totalTokens) || input + output
+  target.inputTokens += input
+  target.outputTokens += output
+  target.totalTokens += total
+}
+
+function recordUsage(runtime, usage) {
+  if (!isObject(usage)) return
+  const total = Number(usage.totalTokens) || (Number(usage.inputTokens) || 0) + (Number(usage.outputTokens) || 0)
+  if (total <= 0) return
+  const stats = ensureStats(runtime.state)
+  stats.totalTokens += total
+  saveState(runtime)
 }
 
 function previousDay(date) {
@@ -880,6 +943,7 @@ async function runSubagent(scope, config, route, task, dataDir) {
   if (!agents?.create) throw new Error('agents service unavailable')
   const sessionId = `${MAINT_SESSION_PREFIX}${randomUUID()}`
   task.dataDir = dataDir
+  task.usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   let handle
   try {
     handle = await agents.create({
@@ -899,6 +963,16 @@ async function runSubagent(scope, config, route, task, dataDir) {
       : { role: 'user', content: [{ type: 'text', text: task.user }], source: { kind: 'user' } }
     handle.agent.followup(message)
     await withTimeout(handle.agent.whenIdle(), config.subagentTimeoutMs, () => handle.agent.cancel({ kind: 'user' }))
+    try {
+      if (handle.agent.session?.readEvents) {
+        const events = await handle.agent.session.readEvents(0, handle.agent.session.seq)
+        for (const event of events) {
+          if (event.type === 'assistant/message' && event.data?.usage) addUsage(task.usage, event.data.usage)
+        }
+      }
+    } catch {
+      // Usage accounting is best-effort.
+    }
     const text = lastAssistantText(handle.agent.session)
     if (!text) throw new Error('maintenance subagent produced no assistant text')
     return text
@@ -945,7 +1019,7 @@ function recordError(state, sessionId, error) {
 }
 
 function applyUserDelta(runtime, delta) {
-  if (!delta) return
+  if (!delta) return false
   const path = join(runtime.dataDir, 'USER.md')
   const before = readOptional(runtime.deps, path)
   let after = before
@@ -956,7 +1030,7 @@ function applyUserDelta(runtime, delta) {
   if (additions.length > 0) {
     after = `${after.trimEnd()}${after.trim() ? '\n' : ''}${additions.join('\n')}\n`
   }
-  if (after === before) return
+  if (after === before) return false
   if (before) {
     const dir = versionDir(runtime.dataDir, 'USER')
     mkdirSync(dir, { recursive: true })
@@ -964,6 +1038,7 @@ function applyUserDelta(runtime, delta) {
     pruneVersions(dir, runtime.config.user.keepVersions)
   }
   runtime.deps.writeFileAtomic(path, after)
+  return true
 }
 
 function applyDailyAndMemory(runtime, task, result) {
@@ -1044,9 +1119,14 @@ async function maintainSession(runtime, task, sessionId, toSeq) {
 
 async function runMaintenance(runtime, kind, task, meta = {}) {
   const route = task.route
-  const text = typeof runtime.runTask === 'function'
-    ? await runtime.runTask(kind, task)
-    : await runSubagent(runtime.scope, runtime.config, route, task, runtime.dataDir)
+  let text
+  try {
+    text = typeof runtime.runTask === 'function'
+      ? await runtime.runTask(kind, task)
+      : await runSubagent(runtime.scope, runtime.config, route, task, runtime.dataDir)
+  } finally {
+    if (task.usage) recordUsage(runtime, task.usage)
+  }
   const result = parseMaintenanceOutput(text, kind)
   if (kind === 'weekly' && !result.weekly) throw new Error('empty weekly result')
   if (kind === 'monthly' && !result.monthly) throw new Error('empty monthly result')
@@ -1086,6 +1166,7 @@ async function runDailyMaintenance(runtime, now) {
       }
       runtime.state.dailyMaintenance.lastCompletedDay = target
       runtime.state.dailyMaintenance.lastError = undefined
+      recordUpdate(runtime, now)
       recordRoute(runtime.state, task.route)
       saveState(runtime)
     })
@@ -1120,6 +1201,7 @@ async function runUserMaintenance(runtime, now) {
       writeVersioned(runtime, 'USER', target, result.user)
       runtime.state.user.lastConsolidatedWeek = label
       runtime.state.user.lastError = undefined
+      recordUpdate(runtime, now)
       recordRoute(runtime.state, task.route)
       saveState(runtime)
     })
@@ -1152,7 +1234,10 @@ async function runWeeklyJournal(runtime, now) {
   try {
     const result = await runMaintenance(runtime, 'weekly', task)
     await runtime.deps.withWriteLock(runtime.dataDir, () => {
-      if (!existsSync(target)) runtime.deps.writeFileAtomic(target, `${result.weekly.trim()}\n`)
+      if (!existsSync(target)) {
+        runtime.deps.writeFileAtomic(target, `${result.weekly.trim()}\n`)
+        recordUpdate(runtime, now)
+      }
       runtime.state.weekly.lastCompletedWeek = label
       runtime.state.weekly.lastError = undefined
       recordRoute(runtime.state, task.route)
@@ -1189,7 +1274,10 @@ async function runMonthly(runtime, now) {
   try {
     const result = await runMaintenance(runtime, 'monthly', task)
     await runtime.deps.withWriteLock(runtime.dataDir, () => {
-      if (!existsSync(target)) runtime.deps.writeFileAtomic(target, `${result.monthly.trim()}\n`)
+      if (!existsSync(target)) {
+        runtime.deps.writeFileAtomic(target, `${result.monthly.trim()}\n`)
+        recordUpdate(runtime, now)
+      }
       runtime.state.monthly.lastCompletedMonth = monthKey
       runtime.state.monthly.lastError = undefined
       recordRoute(runtime.state, task.route)
@@ -1201,7 +1289,7 @@ async function runMonthly(runtime, now) {
   }
 }
 
-async function maintainLiveSession(runtime, session, events, toSeq) {
+async function maintainLiveSession(runtime, session, events, toSeq, now = new Date()) {
   const route = selectRoute(session, runtime.config, runtime.state)
   if (!route) {
     recordError(runtime.state, session.id, new Error('no maintenance model route'))
@@ -1214,8 +1302,10 @@ async function maintainLiveSession(runtime, session, events, toSeq) {
     const result = await runMaintenance(runtime, 'session', task)
     await runtime.deps.withWriteLock(runtime.dataDir, () => {
       const dailyTarget = runtime.deps.dailyPath(task.date || new Date())
-      if (result.daily) appendText(runtime, dailyTarget, result.daily)
-      if (result.user) applyUserDelta(runtime, result.user)
+      let updated = false
+      if (result.daily) updated = appendText(runtime, dailyTarget, result.daily) || updated
+      if (result.user) updated = applyUserDelta(runtime, result.user) || updated
+      if (updated) recordUpdate(runtime, now)
       runtime.state.sessions[session.id] = {
         ...(runtime.state.sessions[session.id] || {}),
         lastProcessedSeq: toSeq,
@@ -1290,7 +1380,7 @@ export async function runMaintenanceTick(runtime, now = new Date()) {
         saveState(runtime)
         continue
       }
-      await maintainLiveSession(runtime, session, events, toSeq)
+      await maintainLiveSession(runtime, session, events, toSeq, now)
     }
     if (anyMemoryEnabled) {
       await runDailyMaintenance(runtime, now)

@@ -712,6 +712,12 @@ export async function apply(ctx, config) {
         const cwd = url.searchParams.get('cwd') || undefined
         const scopes = readScopes(dataDir)
         const maintenanceState = readMaintenanceState(dataDir)
+        const now = new Date()
+        const weekInfo = isoWeekInfo(now)
+        const stats = maintenanceState.stats || {}
+        const dayKey = isoDate(now)
+        const weekKey = weeklyLabel(weekInfo.isoYear, weekInfo.isoWeek)
+        const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
         sendJson(res, 200, {
           dataDir,
           injectionBudgetChars: config.injectionBudgetChars,
@@ -729,6 +735,12 @@ export async function apply(ctx, config) {
               ?? maintenanceState.weekly?.lastError
               ?? maintenanceState.monthly?.lastError
               ?? null,
+            stats: {
+              todayUpdates: stats.updates?.daily?.[dayKey] || 0,
+              weekUpdates: stats.updates?.weekly?.[weekKey] || 0,
+              monthUpdates: stats.updates?.monthly?.[monthKey] || 0,
+              totalTokens: Number(stats.totalTokens) || 0,
+            },
           },
         })
       },

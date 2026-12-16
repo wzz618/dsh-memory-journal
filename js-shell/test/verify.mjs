@@ -328,10 +328,31 @@ try {
     // Admitted (the settings page's own same-origin, cookie-bearing calls):
     // the routes behave as they did before the fence.
     rejection = undefined
+    const now = new Date()
+    const weekInfo = isoWeekInfo(now)
+    const weekKey = `${weekInfo.isoYear}-W${String(weekInfo.isoWeek).padStart(2, '0')}`
+    const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+    writeFileSync(join(routeData, 'maintenance-state.json'), JSON.stringify({
+      stats: {
+        totalTokens: 1234567,
+        updates: {
+          daily: { [isoDate(now)]: 2 },
+          weekly: { [weekKey]: 3 },
+          monthly: { [monthKey]: 4 },
+        },
+      },
+    }), 'utf8')
     const statusRes = fakeResponse()
     routes[0].handler(fakeRequest({ url: paths[0] }), statusRes)
     assert.equal(statusRes.statusCode, 200)
-    assert.equal(JSON.parse(statusRes.body).dataDir, routeData)
+    const statusBody = JSON.parse(statusRes.body)
+    assert.equal(statusBody.dataDir, routeData)
+    assert.deepEqual(statusBody.maintenance.stats, {
+      todayUpdates: 2,
+      weekUpdates: 3,
+      monthUpdates: 4,
+      totalTokens: 1234567,
+    })
 
     const scopeRes = fakeResponse()
     routes[1].handler(fakeRequest({ method: 'POST', body: JSON.stringify({ level: 'global', enabled: false }) }), scopeRes)

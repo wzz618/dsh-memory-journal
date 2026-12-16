@@ -207,6 +207,61 @@ window.__ModuleLoader__.load({
 				boxSizing: 'border-box',
 				overflowY: 'hidden',
 			},
+			tabs: {
+				display: 'flex',
+				gap: '4px',
+				borderBottom: '1px solid var(--dsw-alias-border-l4)',
+			},
+			tab: {
+				font: 'inherit',
+				fontSize: '13px',
+				padding: '6px 10px',
+				border: 'none',
+				borderBottom: '2px solid transparent',
+				marginBottom: '-1px',
+				background: 'transparent',
+				color: 'var(--dsw-alias-label-secondary)',
+				cursor: 'pointer',
+			},
+			tabActive: {
+				color: 'var(--dsw-alias-label-primary)',
+				fontWeight: 600,
+				borderBottomColor: 'var(--dsw-alias-state-business-primary, #4b7bec)',
+			},
+			statsRoot: {
+				display: 'flex',
+				flexDirection: 'column',
+				gap: '12px',
+				paddingTop: '8px',
+			},
+			statsHeader: {
+				display: 'flex',
+				alignItems: 'center',
+				justifyContent: 'space-between',
+				gap: '8px',
+			},
+			statsGrid: {
+				display: 'grid',
+				gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+				gap: '12px',
+			},
+			statCard: {
+				border: '1px solid var(--dsw-alias-border-l4)',
+				borderRadius: '10px',
+				padding: '14px 16px',
+				background: 'var(--dsw-alias-bg-layer-2)',
+			},
+			statLabel: {
+				fontSize: '12px',
+				color: 'var(--dsw-alias-label-tertiary)',
+				marginBottom: '6px',
+			},
+			statValue: {
+				fontSize: '24px',
+				fontWeight: 600,
+				color: 'var(--dsw-alias-label-primary)',
+				fontVariantNumeric: 'tabular-nums',
+			},
 			messageOk: {
 				fontSize: '13px',
 				margin: '0 0 10px',
@@ -275,6 +330,17 @@ window.__ModuleLoader__.load({
 			mdCopy: '复制',
 			mdCopied: '已复制',
 			mdFootnotes: '脚注',
+			filesTab: '记忆文件',
+			statsTab: '维护统计',
+			statsIntro: '仅统计 DSH 自动维护记忆产生的文件更新次数与模型 token 消耗。',
+			statsToday: '今日更新',
+			statsWeek: '本周更新',
+			statsMonth: '本月更新',
+			statsTokens: '累计 Token',
+			statsUpdateUnit: '次',
+			statsLoading: '加载中…',
+			statsError: '统计加载失败',
+			statsReload: '刷新',
 		}
 		const en = {
 			icon: '📓',
@@ -313,6 +379,17 @@ window.__ModuleLoader__.load({
 			mdCopy: 'Copy',
 			mdCopied: 'Copied',
 			mdFootnotes: 'Footnotes',
+			filesTab: 'Memory files',
+			statsTab: 'Maintenance stats',
+			statsIntro: 'Counts only automatic DSH memory-maintenance updates and model token usage.',
+			statsToday: 'Updates today',
+			statsWeek: 'Updates this week',
+			statsMonth: 'Updates this month',
+			statsTokens: 'Total tokens',
+			statsUpdateUnit: 'updates',
+			statsLoading: 'Loading…',
+			statsError: 'Failed to load stats',
+			statsReload: 'Refresh',
 		}
 
 		const inject = ['slots', 'locale']
@@ -555,6 +632,27 @@ window.__ModuleLoader__.load({
 			})
 		}
 
+		/** Format a token count with automatic k/m/b scaling, e.g. 1532 -> "1.5k". */
+		function formatTokenCount(value) {
+			const n = Number(value) || 0
+			if (n < 1000) return String(Math.max(0, Math.round(n)))
+			const units = ['k', 'm', 'b']
+			let scaled = n
+			let unitIndex = -1
+			while (scaled >= 1000 && unitIndex < units.length - 1) {
+				scaled /= 1000
+				unitIndex += 1
+			}
+			// 999,999 would format as "1000k"; promote it to the next unit instead.
+			if (scaled >= 999.95 && unitIndex < units.length - 1) {
+				scaled /= 1000
+				unitIndex += 1
+			}
+			let text = scaled.toFixed(1)
+			if (text.endsWith('.0')) text = text.slice(0, -2)
+			return `${text}${units[unitIndex]}`
+		}
+
 		function MemorySettingsSection(props) {
 			const t = typeof props?.t === 'function' ? props.t : (key) => key
 
@@ -567,6 +665,8 @@ window.__ModuleLoader__.load({
 			const [draft, setDraft] = react.useState('')
 			const [busy, setBusy] = react.useState(false)
 			const [message, setMessage] = react.useState(null)
+			const [tab, setTab] = react.useState('files')
+			const [stats, setStats] = react.useState({ status: 'idle' })
 			// Only auto-expand the latest month/year the first time entries load —
 			// a later reload (after saving a journal entry) must not collapse
 			// whatever the person had already opened by hand.
@@ -598,6 +698,17 @@ window.__ModuleLoader__.load({
 			}, [])
 
 			react.useEffect(() => { loadEntries() }, [loadEntries])
+
+			const loadStats = react.useCallback(() => {
+				setStats({ status: 'loading' })
+				fetchStatus()
+					.then((body) => setStats({ status: 'ready', data: body.maintenance?.stats || {} }))
+					.catch((error) => setStats({ status: 'error', error: error.message }))
+			}, [])
+
+			react.useEffect(() => {
+				if (tab === 'stats') loadStats()
+			}, [tab, loadStats])
 
 			function toggleMonth(key) {
 				setExpandedMonths((prev) => {
@@ -828,18 +939,69 @@ window.__ModuleLoader__.load({
 				return h('div', { children: [header, messageEl, body].filter((child) => child !== null) })
 			}
 
+			function renderStatsPanel() {
+				if (stats.status === 'idle' || stats.status === 'loading') {
+					return h('div', { style: styles.statsRoot, children: [
+						h('p', { style: styles.sectionIntro, children: t('statsLoading') }, 'stats-loading'),
+					] }, 'stats-panel')
+				}
+				if (stats.status === 'error') {
+					return h('div', { style: styles.statsRoot, children: [
+						h('div', { style: styles.messageError, children: [
+							`${t('statsError')}: ${stats.error}`,
+							h('button', { type: 'button', style: styles.button, onClick: loadStats, children: t('statsReload') }, 'stats-reload'),
+						] }, 'stats-error'),
+					] }, 'stats-panel')
+				}
+				const data = stats.data || {}
+				const cards = [
+					{ id: 'today', label: t('statsToday'), value: `${Number(data.todayUpdates) || 0} ${t('statsUpdateUnit')}` },
+					{ id: 'week', label: t('statsWeek'), value: `${Number(data.weekUpdates) || 0} ${t('statsUpdateUnit')}` },
+					{ id: 'month', label: t('statsMonth'), value: `${Number(data.monthUpdates) || 0} ${t('statsUpdateUnit')}` },
+					{ id: 'tokens', label: t('statsTokens'), value: formatTokenCount(data.totalTokens), title: String(Number(data.totalTokens) || 0) },
+				]
+				return h('div', { style: styles.statsRoot, children: [
+					h('div', { style: styles.statsHeader, children: [
+						h('p', { style: styles.sectionIntro, children: t('statsIntro') }, 'stats-intro'),
+						h('button', { type: 'button', style: styles.button, onClick: loadStats, children: t('statsReload') }, 'stats-reload'),
+					] }, 'stats-header'),
+					h('div', { style: styles.statsGrid, children: cards.map((card) => h('div', {
+						style: styles.statCard,
+						children: [
+							h('div', { style: styles.statLabel, children: card.label }, 'label'),
+							h('div', { style: styles.statValue, title: card.title, children: card.value }, 'value'),
+						],
+					}, `stat-${card.id}`)) }, 'stats-grid'),
+				] }, 'stats-panel')
+			}
+
+			function tabButton(id, labelKey) {
+				const active = tab === id
+				return h('button', {
+					type: 'button',
+					style: active ? { ...styles.tab, ...styles.tabActive } : styles.tab,
+					onClick: () => setTab(id),
+					children: t(labelKey),
+				}, `tab-${id}`)
+			}
+
 			return h('div', {
 				style: styles.sectionRoot,
 				children: [
 					h('h2', { style: styles.sectionHeading, children: t('sectionTitle') }, 'heading'),
-					h('p', { style: styles.sectionIntro, children: t('sectionIntro') }, 'intro'),
-					h('div', {
-						style: styles.split,
-						children: [
-							h('div', { style: styles.list, children: renderListPanel() }, 'list'),
-							h('div', { style: styles.detail, children: renderDetailPanel() }, 'detail'),
-						],
-					}, 'split'),
+					h('div', { style: styles.tabs, children: [tabButton('files', 'filesTab'), tabButton('stats', 'statsTab')] }, 'tabs'),
+					tab === 'files'
+						? [
+							h('p', { style: styles.sectionIntro, children: t('sectionIntro') }, 'intro'),
+							h('div', {
+								style: styles.split,
+								children: [
+									h('div', { style: styles.list, children: renderListPanel() }, 'list'),
+									h('div', { style: styles.detail, children: renderDetailPanel() }, 'detail'),
+								],
+							}, 'split'),
+						]
+						: renderStatsPanel(),
 				],
 			})
 		}
@@ -871,6 +1033,7 @@ window.__ModuleLoader__.load({
 		exports.SECTION_ID = SECTION_ID
 		exports.MemoryDock = MemoryDock
 		exports.MemorySettingsSection = MemorySettingsSection
+		exports.formatTokenCount = formatTokenCount
 		return module.exports
 	},
 })

@@ -100,9 +100,10 @@ assert.equal(validatePinned('a<!-- pinned:start -->p<!-- pinned:end -->b', 'x'),
     user: { consolidateAt: 'Mon 03:00' },
     monthly: { consolidateAt: '1 03:00' },
     weekly: false,
-  }, async (kind) => {
+  }, async (kind, task) => {
     calls += 1
     assert.equal(kind, 'session')
+    task.usage = { inputTokens: 120, outputTokens: 30 }
     return JSON.stringify({ daily: '## 08:00 会话\n- hello', user: { add: ['喜欢简洁回答'], remove: [] } })
   })
   runtime.scope = { get: (name) => name === 'sessions' ? { list: () => [session] } : undefined }
@@ -113,8 +114,54 @@ assert.equal(validatePinned('a<!-- pinned:start -->p<!-- pinned:end -->b', 'x'),
   const user = readFileSync(join(dir, 'USER.md'), 'utf8')
   assert.ok(user.includes('喜欢简洁回答'))
   assert.equal(runtime.state.sessions['session-a'].lastProcessedSeq, 2)
+  // Stats: one successful file update today/this week/this month, and token
+  // usage accumulated from the model call (totalTokens derived from in+out).
+  const dayKey = dateKey(now)
+  const monthKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`
+  assert.equal(runtime.state.stats.updates.daily[dayKey], 1)
+  assert.equal(runtime.state.stats.updates.weekly[Object.keys(runtime.state.stats.updates.weekly)[0]], 1)
+  assert.equal(runtime.state.stats.updates.monthly[monthKey], 1)
+  assert.equal(runtime.state.stats.totalTokens, 150)
+  assert.equal(readMaintenanceState(dir).stats.totalTokens, 150, 'stats must be persisted to maintenance-state.json')
   await runMaintenanceTick(runtime, new Date(now.getTime() + 60_000))
   assert.equal(calls, 1, 'no new events must not rerun maintenance')
+  rmSync(dir, { recursive: true, force: true })
+}
+
+// --- model call with no file changes: tokens counted, update count unchanged ---
+{
+  const dir = tempDir()
+  const now = new Date(2026, 11, 15, 10, 0, 0)
+  const session = {
+    id: 'session-nochange',
+    seq: 2,
+    header: { id: 'session-nochange', cwd: '/tmp' },
+    readEvents: async () => [
+      { type: 'user/message', time: now.getTime() - 2 * 3600_000, data: { role: 'user', content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } } },
+      { type: 'turn/end', time: now.getTime() - 2 * 3600_000, data: { turn: 1, reason: { kind: 'completed' } } },
+    ],
+    requestContext: () => ({ provider: 'p', model: 'm' }),
+  }
+  let calls = 0
+  const runtime = makeRuntime(dir, {
+    enabled: true,
+    idleMinutes: 1,
+    provider: 'p',
+    model: 'm',
+    daily: { compactAt: '23:59' },
+    user: { consolidateAt: 'Mon 03:00' },
+    monthly: { consolidateAt: '1 03:00' },
+    weekly: false,
+  }, async (kind, task) => {
+    calls += 1
+    task.usage = { inputTokens: 25, outputTokens: 15, totalTokens: 40 }
+    return JSON.stringify({ daily: null, user: null })
+  })
+  runtime.scope = { get: (name) => name === 'sessions' ? { list: () => [session] } : undefined }
+  await runMaintenanceTick(runtime, now)
+  assert.equal(calls, 1)
+  assert.equal(runtime.state.stats.totalTokens, 40)
+  assert.deepEqual(runtime.state.stats.updates, { daily: {}, weekly: {}, monthly: {} })
   rmSync(dir, { recursive: true, force: true })
 }
 
@@ -165,6 +212,7 @@ assert.equal(validatePinned('a<!-- pinned:start -->p<!-- pinned:end -->b', 'x'),
   assert.ok(readFileSync(daily, 'utf8').includes('摘要'))
   assert.ok(readFileSync(join(dir, 'MEMORY.md'), 'utf8').includes('决定 A'))
   assert.equal(runtime.state.dailyMaintenance.lastCompletedDay, '2026-12-14')
+  assert.equal(runtime.state.stats.updates.daily['2026-12-15'], 1, 'daily maintenance counts once on the day it runs')
   assert.ok(readdirSync(join(dir, 'memory', 'versions', 'daily', '2026-12-14')).length >= 1)
   assert.ok(readdirSync(join(dir, 'memory', 'versions', 'MEMORY')).length >= 1)
   await runMaintenanceTick(runtime, new Date(now.getTime() + 60_000))
@@ -227,7 +275,11 @@ assert.equal(validatePinned('a<!-- pinned:start -->p<!-- pinned:end -->b', 'x'),
             whenIdle: async () => {},
             cancel: () => {},
             ctx: { get: key => key === 'tools' ? fakeTools : undefined },
-            session: { deriveMessages: () => [{ role: 'assistant', content: [{ type: 'text', text: '{"daily":null,"user":null}' }] }] },
+            session: {
+              seq: 2,
+              readEvents: async () => [{ type: 'assistant/message', data: { usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } } }],
+              deriveMessages: () => [{ role: 'assistant', content: [{ type: 'text', text: '{"daily":null,"user":null}' }] }],
+            },
           }
           await options.setup(agentCtx, agent)
           return { agent, dispose: async () => { disposed = true } }

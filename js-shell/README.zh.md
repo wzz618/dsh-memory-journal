@@ -47,7 +47,8 @@ dsh web --patch "$PWD/examples/dsh-memory-journal.cordis.yml"
 - 在 Web 客户端的设置弹窗里加一个"记忆"页面（`settings.section`），可以
   浏览所有真实存在的日记/周记（最新月份/年份默认展开，当天/本周没写时
   显示一个可点击的占位行）以及 `MEMORY.md`/`SOUL.md`/`USER.md`，五种都支持
-  查看态/编辑态切换。
+  查看态/编辑态切换。页面顶部有"记忆文件"和"维护统计"两个 tab；后者只统计
+  DSH 自动记忆维护：今日/本周/本月更新次数和累计 token（自动进位为 k/m/b）。
 - `GET /api/dsh-memory-journal/entries` 列出所有真实存在的日记/周记条目
   （日期或 ISO 周标签 + mtime），给设置页的列表用。
 - `GET`/`POST /api/dsh-memory-journal/file?target=<soul|user|memory|daily:YYYY-MM-DD|weekly:YYYY-Www>`

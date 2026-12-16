@@ -55,7 +55,10 @@ injection is governed by `scopes.json` itself (see below), editable in
   (`settings.section`) for browsing every diary/weekly entry that exists
   (newest month/year expanded, a missing current day/week shown as a
   clickable placeholder) and `MEMORY.md`/`SOUL.md`/`USER.md`, with in-place
-  view/edit toggling for every one of them.
+  view/edit toggling for every one of them. The page has two tabs — "Memory
+  files" and "Maintenance stats"; the latter counts only automatic DSH memory
+  maintenance: today/week/month update counts and total tokens (auto-scaled to
+  k/m/b).
 - `GET /api/dsh-memory-journal/entries` lists every existing diary/weekly
   entry (date or ISO week label plus mtime), for the settings page's list.
 - `GET`/`POST /api/dsh-memory-journal/file?target=<soul|user|memory|daily:YYYY-MM-DD|weekly:YYYY-Www>`
