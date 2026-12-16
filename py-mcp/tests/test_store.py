@@ -246,3 +246,18 @@ def test_busy_write_lock_reports_a_readable_error(store: MemoryStore, monkeypatc
         store.write("memory", "x")
 
     assert "请稍后重试" in str(caught.value)
+
+
+def test_monthly_target_reads_generated_report(store: MemoryStore) -> None:
+    path = store.data_dir / "memory" / "monthly" / "2026-11.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("# 2026-11\n月度总结\n", encoding="utf-8")
+
+    assert store.get("monthly:2026-11") == "# 2026-11\n月度总结\n"
+    assert store.get("monthly") == ""
+
+
+def test_monthly_target_is_read_only_for_memory_write(store: MemoryStore) -> None:
+    with pytest.raises(ValueError) as caught:
+        store.write("monthly:2026-11", "不应该写入")
+    assert "background maintenance" in str(caught.value)

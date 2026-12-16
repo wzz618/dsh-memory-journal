@@ -235,7 +235,9 @@ try {
   const text = enabledCtx.getSection().text()
   assert.equal(typeof text, 'string')
   assert.ok(text.includes('大肥鱼'), 'injected text should include the seeded SOUL.md persona')
-  assert.ok(text.includes('仅当用户明确要求'))
+  assert.ok(text.includes('按需自然使用'))
+  assert.ok(!text.includes('还没有写日记'), 'injection must not nudge about today\'s diary')
+  assert.ok(!text.includes('还没有写周记'), 'injection must not nudge about the weekly journal')
   for (const file of SEEDED_FILES) {
     assert.ok(readFileSync(join(dataOf(enabledDir), file), 'utf8').length > 0)
   }
@@ -249,36 +251,18 @@ try {
   assert.equal(readFileSync(join(dataOf(soulKeepDir), 'SOUL.md'), 'utf8'), '已经有真实人设了')
   assert.ok(!existsSync(join(dataOf(soulKeepDir), 'USER.md')), 'an existing directory is not topped up')
 
-  // Night nudge: nightHour: 0 makes "now.getHours() >= nightHour" always
-  // true, so this is deterministic regardless of when the test actually
-  // runs. No diary written yet today -> nudge appears.
+  // Maintenance reminders are gone from the injected text; the background
+  // loop owns them. nightHour remains accepted for old configs but is inert.
   withDataDir(dataOf(nightDir), () => {})
   const nightCtx = makeFakeCtx()
   await apply(nightCtx, await validateConfig({ enabled: true, nightHour: 0 }))
-  assert.ok(nightCtx.getSection().text().includes('还没有写日记'))
-
-  // Once today's diary file exists, the nudge stops.
-  mkdirSync(dirname(dailyFilePath(dataOf(nightDir), new Date())), { recursive: true })
-  writeFileSync(dailyFilePath(dataOf(nightDir), new Date()), '# 今天\n', 'utf8')
   assert.ok(!nightCtx.getSection().text().includes('还没有写日记'))
 
-  // Weekly nudge: a daily note exists for a completed ISO week with no
-  // weekly journal yet -> nudge appears, keyed off that week's label.
+  // A missing weekly journal must not produce a prompt nudge either.
   withDataDir(dataOf(weeklyDir), () => {})
   const weeklyCtx = makeFakeCtx()
   await apply(weeklyCtx, await validateConfig({ enabled: true }))
-  const lastWeek = previousIsoWeek(new Date())
-  const lastWeekLabel = `${lastWeek.isoYear}-W${String(lastWeek.isoWeek).padStart(2, '0')}`
-  const aDayLastWeek = mondayOfIsoWeekForTest(lastWeek.isoYear, lastWeek.isoWeek)
-  mkdirSync(dirname(dailyFilePath(dataOf(weeklyDir), aDayLastWeek)), { recursive: true })
-  writeFileSync(dailyFilePath(dataOf(weeklyDir), aDayLastWeek), '# 上周某一天\n', 'utf8')
-  assert.ok(weeklyCtx.getSection().text().includes(`${lastWeekLabel} 这一周还没有写周记`))
-
-  // Once that week's journal file exists, the nudge stops.
-  const weeklyFilePath = join(dataOf(weeklyDir), 'memory', 'weekly', `${lastWeekLabel}.md`)
-  mkdirSync(dirname(weeklyFilePath), { recursive: true })
-  writeFileSync(weeklyFilePath, '# 周记\n', 'utf8')
-  assert.ok(!weeklyCtx.getSection().text().includes('这一周还没有写周记'))
+  assert.ok(!weeklyCtx.getSection().text().includes('还没有写周记'))
 
   // scopes.json wins over config.enabled once it exists: pre-seed a session
   // override before apply() ever runs, so seedScopesIfMissing must not

@@ -40,6 +40,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readMaintenanceState, startMaintenanceLoop } from './maintenance.js'
 
 const SECTION_NAME = 'memory-journal:context'
 const NUMBER_FIELDS = ['order', 'injectionBudgetChars', 'nightHour']
@@ -69,6 +70,7 @@ const FALLBACK_CONFIG = {
         injectionBudgetChars: 4000,
         nightHour: 21,
         dataDir: '',
+        maintenance: {},
       }
       const input = value && typeof value === 'object' ? value : {}
       if (input.enabled !== undefined) {
@@ -88,6 +90,13 @@ const FALLBACK_CONFIG = {
         if (typeof input.dataDir !== 'string') issues.push({ message: 'dataDir must be a string' })
         else config.dataDir = input.dataDir
       }
+      if (input.maintenance !== undefined) {
+        if (typeof input.maintenance !== 'object' || input.maintenance === null || Array.isArray(input.maintenance)) {
+          issues.push({ message: 'maintenance must be an object' })
+        } else {
+          config.maintenance = input.maintenance
+        }
+      }
       return issues.length > 0 ? { issues } : { value: config }
     },
   },
@@ -106,9 +115,49 @@ async function loadConfigSchema() {
         injectionBudgetChars: z.number().default(4000)
           .description('SOUL.md/USER.md/MEMORY.md 各自独立的字符预算上限（不是三者总和）；超出时只截断注入副本的结尾，保留开头不变以维持缓存前缀稳定，磁盘原文不受影响'),
         nightHour: z.number().default(21)
-          .description('几点（24 小时制，本机时区）之后视为"晚上"，用于提示模型今天的日记还没写'),
+          .description('已弃用：仅为兼容旧配置保留。后台维护启用后不再用时间点提示写日记'),
         dataDir: z.string().default('')
           .description('记忆文件目录，留空则使用 $DSH_HOME/storages/dsh-memory-journal（默认 ~/.dsh/storages/dsh-memory-journal）或 DSH_MEMORY_JOURNAL_DATA_DIR'),
+        maintenance: z.object({
+          enabled: z.boolean().default(false)
+            .description('启用后台记忆维护（隐藏只读 subagent 自动整理 daily/MEMORY/USER/周记/月报）'),
+          idleMinutes: z.number().default(45)
+            .description('会话空闲多少分钟后允许整理'),
+          minUserTurns: z.number().default(1)
+            .description('待处理事件里至少包含几条真实用户消息'),
+          maxInputChars: z.number().default(12000),
+          maxOutputTokens: z.number().default(1200),
+          provider: z.string().default(''),
+          model: z.string().default(''),
+          dailyTokenBudget: z.number().default(200000),
+          includeToolActivity: z.boolean().default(false),
+          weekly: z.boolean().default(true),
+          subagentTimeoutMs: z.number().default(120000),
+          maxToolCalls: z.number().default(40),
+          keepSessions: z.number().default(20),
+          historyTool: z.boolean().default(true),
+          daily: z.object({
+            compactAt: z.string().default('00:05'),
+            maxChars: z.number().default(1500),
+            keepVersions: z.number().default(30),
+          }).default({}),
+          memory: z.object({
+            maxChars: z.number().default(4000),
+            keepVersions: z.number().default(30),
+          }).default({}),
+          user: z.object({
+            consolidateAt: z.string().default('Mon 03:00'),
+            maxChars: z.number().default(2000),
+            keepVersions: z.number().default(30),
+          }).default({}),
+          soul: z.object({ auto: z.boolean().default(false) }).default({}),
+          monthly: z.object({
+            consolidateAt: z.string().default('1 03:00'),
+            includeWeekly: z.boolean().default(true),
+            maxChars: z.number().default(6000),
+            keepVersions: z.number().default(30),
+          }).default({}),
+        }).default({}),
       })
     }
   } catch {
@@ -599,16 +648,7 @@ export async function apply(ctx, config) {
       userEditedPending.delete(todayTarget)
     }
 
-    if (now.getHours() >= config.nightHour && !existsSync(dailyPath(dataDir, now))) {
-      parts.push('（提示：今天还没有写日记。如果记得今天发生了什么值得记录的事，请写一篇日记并把其中值得长期记住的内容另外追加进长期记忆。）')
-    }
-
-    const { isoYear, isoWeek } = previousIsoWeek(now)
-    if (!existsSync(weeklyPath(dataDir, isoYear, isoWeek)) && anyDailyNoteExistsInIsoWeek(dataDir, isoYear, isoWeek)) {
-      parts.push(`（提示：${weeklyLabel(isoYear, isoWeek)} 这一周还没有写周记，可以读取该周每天的日记后生成一份周记。）`)
-    }
-
-    parts.push('以上内容每次对话都会自动带上。仅当用户明确要求"记住"或"回想"某事时，才调用记忆检索/写入工具做精确操作，不需要每轮都主动查询。')
+    parts.push('以上是你的长期记忆，按需自然使用；不要主动提及记忆维护动作。')
 
     return parts.join('\n\n')
   }
@@ -620,6 +660,21 @@ export async function apply(ctx, config) {
     interpolate: false,
   })
 
+  startMaintenanceLoop(ctx, dataDir, config, {
+    dailyPath: (date) => dailyPath(dataDir, date),
+    weeklyPath: (dir, year, week) => weeklyPath(dir, year, week),
+    previousIsoWeek,
+    weeklyLabel,
+    anyDailyNoteExistsInIsoWeek,
+    mondayOfIsoWeek,
+    readFileSafe,
+    writeFileAtomic,
+    withWriteLock,
+    statMtimeMs,
+    readScopes,
+    resolveEnabled,
+  })
+
   ctx.inject(['webServer', 'connection'], (scope) => {
     /** Answers a request the host's trust fence refuses; true when it did.
      * The fence covers the Host/Origin pair (DNS rebinding, cross-site) and
@@ -628,8 +683,19 @@ export async function apply(ctx, config) {
      * `admit` is the connection service's admission entry point across every
      * DSH version this plugin supports; `requestRejection` is not present in
      * all of them, so do not switch to it. */
+    // 0.2.3-alpha.4 起 `connection.admit()` 内部会读 `connection.authentication`
+    // 服务；Cordis 要求 fiber 访问的每个服务都在 inject 里声明，否则调用会抛
+    // `cannot get property "connection.authentication" without inject`。老宿主
+    // 没有这个子服务，所以用条件注入：新宿主注入成功后走 authScope，老宿主
+    // 保持原来的 scope.connection 路径。子注入在服务器开始监听前完成。
+    let admit = (req) => scope.connection.admit(req)
+    if (typeof scope.inject === 'function') {
+      scope.inject(['connection.authentication'], (authScope) => {
+        admit = (req) => authScope.connection.admit(req)
+      })
+    }
     const rejected = (req, res) => {
-      const admission = scope.connection.admit(req)
+      const admission = admit(req)
       if (!('rejection' in admission)) return false
       res.statusCode = admission.rejection
       res.end()
@@ -645,11 +711,25 @@ export async function apply(ctx, config) {
         const sessionId = url.searchParams.get('sessionId') || undefined
         const cwd = url.searchParams.get('cwd') || undefined
         const scopes = readScopes(dataDir)
+        const maintenanceState = readMaintenanceState(dataDir)
         sendJson(res, 200, {
           dataDir,
           injectionBudgetChars: config.injectionBudgetChars,
           scopes,
           resolved: resolveEnabled(scopes, { sessionId, cwd }),
+          maintenance: {
+            enabled: config.maintenance?.enabled === true,
+            active: scopes.global === true
+              || Object.values(scopes.workspace || {}).some(Boolean)
+              || Object.values(scopes.session || {}).some(Boolean),
+            idleMinutes: config.maintenance?.idleMinutes,
+            lastCompletedDay: maintenanceState.dailyMaintenance?.lastCompletedDay,
+            lastError: maintenanceState.dailyMaintenance?.lastError
+              ?? maintenanceState.user?.lastError
+              ?? maintenanceState.weekly?.lastError
+              ?? maintenanceState.monthly?.lastError
+              ?? null,
+          },
         })
       },
     })

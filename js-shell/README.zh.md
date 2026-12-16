@@ -37,8 +37,9 @@ dsh web --patch "$PWD/examples/dsh-memory-journal.cordis.yml"
 - 按 `scopes.json`（插件自己维护的小型存储，会话 > 工作区 > 全局，不是
   Cordis config）解析这次请求是否真的要注入，取值依据是当前 agent 的
   `session.header.id`/`.cwd`。
-- 日记/周记缺失时，通过注入文本提醒模型补上——没有真正的定时器，只在下次
-  有人说话时才会被动触发。
+- 开启后台维护后，由一个隐藏的只读 subagent 静默整理：追加当天日记、定期压缩
+  daily/MEMORY、合并 USER、生成周记/月报。它不会在对话里说话。见
+  [docs/maintenance.zh.md](../docs/maintenance.zh.md)。
 - 在输入框下方显示一个 📓 状态条（`conversation.composer.dock`），可以
   切换全局/工作区/会话各自的开关。窗口变窄时状态条保持单行、超出部分
   显示省略号（和宿主自己的统计条一致），悬停气泡和展开后的菜单仍能看到
@@ -59,6 +60,13 @@ dsh web --patch "$PWD/examples/dsh-memory-journal.cordis.yml"
   准入校验；未登录或跨站调用返回 `401`/`403`）。
 
 完整图景（包括配套的 MCP server 和已知限制）见[仓库 README](../README.md)。
+
+## 兼容性
+
+- DSH：`>=0.2.1-rc.5 <1.0.0-0`（声明在 `engines.dsh`）。已在
+  `0.2.3-alpha.4` 和 `0.3.0-rc.1` 上验证；`0.2.1-rc.5` 仍是声明的下界。
+- Node：插件本身要求 `>=20`。DSH 0.3 宿主要求
+  `^24.22.3 || >=26.13.1`；插件不会额外抬高这个门槛。
 
 ## License
 

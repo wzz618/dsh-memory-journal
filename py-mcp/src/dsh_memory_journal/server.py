@@ -47,6 +47,7 @@ def memory_get(target: str) -> str:
     - "soul" / "user" / "memory"：对应 SOUL.md / USER.md / MEMORY.md
     - "daily"：今天的日记；"daily:YYYY-MM-DD"：指定日期的日记
     - "weekly"：本周的周记；"weekly:YYYY-Www"：指定 ISO 周（例如 "2026-W43"）
+    - "monthly"：本月的月报；"monthly:YYYY-MM"：指定月份（例如 "2026-11"）
 
     target 写错时，工具会返回一条列出合法取值的错误信息。
     """
@@ -60,21 +61,14 @@ def memory_get(target: str) -> str:
 def memory_write(target: str, content: str, mode: str = "append") -> dict:
     """写入一条记忆。
 
-    调用时机：
-    - 用户明确要求"记住"某事时，写入 target="memory"。
-    - 每天晚上（如果还没写过今天的日记）：先用 memory_get(target="daily")
-      确认还没写，再把今天发生的事按"## 日期/主题 + 要点"的短条形式写进
-      target="daily"，同时把其中值得长期记住的条目另外用
-      target="memory" 追加一份——这两步是同一个晚上的流程，不要只做一半。
-    - 每周（如果还没写过上周的周记）：先用 memory_get(target="weekly:YYYY-Www")
-      读一遍该周每天的日记，再用 mode="replace" 写一份周记到
-      target="weekly:YYYY-Www"。
+    用户明确要求记住、写日记/周记，或后台维护任务调用时使用。
 
-    mode 为 "append"（默认，追加一行/一段）或 "replace"（整篇覆盖）。replace
-    只支持 target="soul" 和周记：这两处整篇重写是正常用法，而 user/memory/
-    日记是累积的，整篇覆盖会丢掉没被一并写回去的内容，所以对它们调用 replace
-    会直接报错。
+    target: soul / user / memory / daily[:YYYY-MM-DD] / weekly:YYYY-Www
+    mode: append（默认，追加一行/一段）或 replace（整篇覆盖）。replace 只支持
+    target="soul" 和周记：这两处整篇重写是正常用法，而 user/memory/日记是累积的，
+    整篇覆盖会丢掉没被一并写回去的内容，所以对它们调用 replace 会直接报错。
 
+    后台维护会自行读写这些文件，不需要主对话模型每轮调用本工具。
     target 或 mode 写错时，工具会返回一条列出合法取值的错误信息。
     """
     try:
@@ -86,7 +80,7 @@ def memory_write(target: str, content: str, mode: str = "append") -> dict:
 
 @mcp.tool()
 def memory_weeks_missing_journal() -> list[str]:
-    """列出哪些已经结束的 ISO 周（YYYY-Www）已经有日记但还没有周记，供决定是否要补一份。"""
+    """当用户明确要求检查/补周记时，列出有日记但没有周记的已完成 ISO 周（YYYY-Www）。"""
     return _store().weeks_missing_journal()
 
 

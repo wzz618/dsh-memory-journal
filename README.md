@@ -90,8 +90,9 @@ new starts that directory on its own.
 
 ## Known limitations
 
-- Nightly diary / weekly journal nudges are reactive, not a real scheduler —
-  they only fire the next time someone talks to it.
+- Background maintenance is off by default (`maintenance.enabled=false`) and
+  needs `sessions`/`agents` plus a model route. It runs in a hidden read-only
+  subagent; a failure only affects maintenance, never the conversation.
 - User-edit detection only covers edits made through js-shell's own HTTP
   API, not direct file edits.
 - Editing a file that changed on disk since it was loaded (e.g. the model
@@ -100,7 +101,9 @@ new starts that directory on its own.
   the edit. There is no conflict-resolution UI, just refuse-and-reload.
 - No multi-contact isolation — everyone sharing a DSH instance shares the
   same memory, by design.
-- `MEMORY.md` is never auto-pruned; only the injected copy is truncated.
+- With background maintenance enabled, `MEMORY.md` is merged/compressed by the
+  daily 00:05 daily+MEMORY job; with maintenance off it is never auto-pruned,
+  and only the injected copy is truncated.
 - Neither the composer dock nor the "Memory" settings-page section has been
   visually verified in a real browser (this environment has no GUI) — check
   both once in a real `dsh web` session.

@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
 
 		const react = require('react')
 		const jsxRuntime = require('react/jsx-runtime')
-		const { MarkdownText, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives')
+		const { MarkdownText, Tooltip } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 		const h = jsxRuntime.jsx
 
 		// Same keys and --dsw-alias-* design tokens as dsh-persona-dafeiyu's
@@ -223,11 +223,14 @@ window.__ModuleLoader__.load({
 		const DOCK_ID = 'memory-journal-dock'
 		/** settings.section 席位 id。 */
 		const SECTION_ID = 'memory-journal-settings'
-		/** 宿主接口（见 lib/index.js）。 */
-		const STATUS_PATH = '/api/dsh-memory-journal/status'
-		const SCOPE_PATH = '/api/dsh-memory-journal/scope'
-		const ENTRIES_PATH = '/api/dsh-memory-journal/entries'
-		const FILE_PATH = '/api/dsh-memory-journal/file'
+		/** 宿主接口（见 lib/index.js）。按 document.baseURI 解析，兼容带前缀的 public-url。 */
+		const API_BASE = (typeof document !== 'undefined' && document.baseURI)
+			? new URL('api/dsh-memory-journal/', document.baseURI).pathname
+			: '/api/dsh-memory-journal/'
+		const STATUS_PATH = `${API_BASE}status`
+		const SCOPE_PATH = `${API_BASE}scope`
+		const ENTRIES_PATH = `${API_BASE}entries`
+		const FILE_PATH = `${API_BASE}file`
 
 		const STATIC_ITEMS = [
 			{ target: 'memory', labelKey: 'memoryLabel' },

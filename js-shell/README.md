@@ -42,9 +42,10 @@ injection is governed by `scopes.json` itself (see below), editable in
   `scopes.json` — a small store this plugin owns (session overrides
   workspace overrides global), not Cordis config — keyed by the current
   agent's `session.header.id`/`.cwd`.
-- Nudges the model, through the injected text, to write tonight's diary and
-  this week's journal when missing — there is no real scheduler, this only
-  fires on the next turn someone talks to it.
+- Runs a background maintenance loop (when enabled): a hidden read-only
+  subagent appends today's diary, periodically compresses daily/MEMORY,
+  merges USER, and writes weekly/monthly summaries. It never talks to the
+  user. See [docs/maintenance.md](../docs/maintenance.md).
 - Shows a 📓 status chip under the composer (`conversation.composer.dock`)
   with on/off toggles for global/workspace/session. On a narrow dock the
   chip stays on one line and ellipsizes like the host's own statistics
@@ -69,6 +70,14 @@ injection is governed by `scopes.json` itself (see below), editable in
 
 See the [repo README](../README.md) for the full picture, including the
 companion MCP server and known limitations.
+
+## Compatibility
+
+- DSH: `>=0.2.1-rc.5 <1.0.0-0` (declared as `engines.dsh`). Verified on
+  `0.2.3-alpha.4` and `0.3.0-rc.1`; `0.2.1-rc.5` remains the declared
+  lower bound.
+- Node: `>=20` for the plugin itself. The DSH 0.3 host requires
+  `^24.22.3 || >=26.13.1`; the plugin does not add a higher requirement.
 
 ## License
 
