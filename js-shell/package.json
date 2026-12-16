@@ -11,6 +11,7 @@
   },
   "files": [
     "lib/index.js",
+    "lib/maintenance.js",
     "lib/client.js",
     "templates/SOUL.md",
     "templates/USER.md",
